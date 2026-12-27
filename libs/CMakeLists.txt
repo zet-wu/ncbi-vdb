@@ -50,6 +50,24 @@ add_subdirectory(vxf)
 add_subdirectory(wgsxf) # wgsxf and wwgsxf are the same
 add_subdirectory(ncbi-vdb)
 
+# Opt in only for the Linux reader used by fasteztq-dump.
+option(FASTEZTQ "Enable fasteztq-dump reader optimizations" OFF)
+if(FASTEZTQ)
+    if(NOT OS STREQUAL "linux")
+        message(FATAL_ERROR "FASTEZTQ requires Linux")
+    endif()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(DEFLATE REQUIRED IMPORTED_TARGET libdeflate>=1.14)
+    foreach(target vxf sraxf kfs kdb)
+        target_compile_definitions(${target} PRIVATE FASTEZTQ)
+    endforeach()
+    target_link_libraries(vxf PkgConfig::DEFLATE)
+    target_link_libraries(ncbi-vdb PkgConfig::DEFLATE)
+    if(TARGET ncbi-vdb-shared)
+        target_link_libraries(ncbi-vdb-shared PkgConfig::DEFLATE)
+    endif()
+endif()
+
 if ( SINGLE_CONFIG OR _NCBIVDB_CFG_PACKAGING )
     #
     # Install header files

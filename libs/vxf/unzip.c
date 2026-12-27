@@ -39,6 +39,14 @@
 #include <string.h>
 #include <zlib.h>
 #include <assert.h>
+#ifdef FASTEZTQ
+#include <libdeflate.h>
+
+static void CC release_decoder(void *decoder)
+{
+    libdeflate_free_decompressor(decoder);
+}
+#endif
 
 static rc_t invoke_zlib(void *dst, size_t dsize, const void *src, size_t ssize, int windowBits)
 {
@@ -96,21 +104,33 @@ static rc_t invoke_zlib(void *dst, size_t dsize, const void *src, size_t ssize, 
     return rc;
 }
 
+/* v1 and v2 store a complete raw DEFLATE stream of known output size.
+   Keep the original zlib error handling and legacy wrapped format. */
+static rc_t decode_raw(void *decoder, void *dst, size_t dsize, const VBlobData *src)
+{
+    size_t ssize = ((size_t)src->elem_count * src->elem_bits + 7) >> 3;
+#ifdef FASTEZTQ
+    if (decoder && dsize && ssize &&
+        libdeflate_deflate_decompress(decoder, src->data, ssize, dst, dsize, NULL)
+            == LIBDEFLATE_SUCCESS)
+        return 0;
+#endif
+    return invoke_zlib(dst, dsize, src->data, ssize, -15);
+}
+
 static
 rc_t unzip_func_v1(
-                   const VXformInfo *info,
+                   void *decoder,
                    VBlobResult *dst,
                    const VBlobData *src
 ) {
     dst->byte_order = src->byte_order;
-    return invoke_zlib(dst->data, (((size_t)dst->elem_count * dst->elem_bits + 7) >> 3),
-                       src->data, (((size_t)src->elem_count * src->elem_bits + 7) >> 3),
-                       -15);
+    return decode_raw(decoder, dst->data, ((size_t)dst->elem_count * dst->elem_bits + 7) >> 3, src);
 }
 
 static
 rc_t unzip_func_v2(
-                   const VXformInfo *info,
+                   void *decoder,
                    VBlobResult *dst,
                    const VBlobData *src,
                    VBlobHeader *hdr
@@ -126,9 +146,7 @@ rc_t unzip_func_v2(
         /* the feed to zlib MUST be byte aligned
            so the output must be as well */
         assert ( ( dst -> elem_count & 7 ) == 0 );
-        rc = invoke_zlib(dst->data, (((size_t)dst->elem_count) >> 3),
-                         src->data, (((size_t)src->elem_count * src->elem_bits + 7) >> 3),
-                         -15);
+        rc = decode_raw(decoder, dst->data, (size_t)dst->elem_count >> 3, src);
 
         /* if the original, uncompressed source was NOT byte aligned,
            back off the rounded up byte and add in the original bit count */
@@ -198,10 +216,10 @@ rc_t CC unzip_func(
     
     switch (version) {
     case 1:
-        return unzip_func_v1(info, dst, src);
+        return unzip_func_v1(Self, dst, src);
         break;
     case 2:
-        return unzip_func_v2(info, dst, src, hdr);
+        return unzip_func_v2(Self, dst, src, hdr);
         break;
     default:
         return RC(rcXF, rcFunction, rcExecuting, rcParam, rcBadVersion);
@@ -214,6 +232,12 @@ rc_t CC unzip_func(
 VTRANSFACT_IMPL ( vdb_unzip, 1, 0, 0 ) ( const void *self, const VXfactInfo *info,
     VFuncDesc *rslt, const VFactoryParams *cp, const VFunctionParams *dp )
 {
+#ifdef FASTEZTQ
+    /* Each cursor owns its transforms. Never share a decoder across workers. */
+    rslt->self = libdeflate_alloc_decompressor();
+    if (rslt->self != NULL)
+        rslt->whack = release_decoder;
+#endif
     rslt->variant = vftBlob;
     rslt->u.bf = unzip_func;
 
