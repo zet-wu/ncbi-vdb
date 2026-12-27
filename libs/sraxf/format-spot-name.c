@@ -39,6 +39,27 @@
 #include <ctype.h>
 #include <os-native.h>
 
+#ifdef FASTEZTQ
+/* Decimal substitutions only. Keep signed X/Y after the optional offset. */
+static uint32_t put_decimal(char *out, size_t room, int64_t value)
+{
+    char digits[20];
+    char *end = digits + sizeof digits;
+    char *p = end;
+    uint64_t u = value < 0 ? 0 - (uint64_t)value : (uint64_t)value;
+    do {
+        *--p = (char)('0' + u % 10);
+        u /= 10;
+    } while (u);
+    if (value < 0)
+        *--p = '-';
+    if ((size_t)(end - p) > room)
+        return 0;
+    memcpy(out, p, end - p);
+    return (uint32_t)(end - p);
+}
+#endif
+
 /* format_spot_name ( ascii name_fmt, I32 X, I32 Y * ascii spot_name );
  *  given a name format string, X, and Y
  *  produce a reconstructed spot name string
@@ -121,7 +142,9 @@ rc_t CC format_spot_name ( void *self,
                             x += 24*1024*(name_fmt [ i+1 ]-'0');
                             i+=2;
                         }
-#ifdef WINDOWS
+#ifdef FASTEZTQ
+                        j += put_decimal(sname + j, sizeof sname - j, (int32_t)x);
+#elif defined(WINDOWS)
                         j+= sprintf_s(sname+j, sizeof(sname) - j,"%d",x);
 #else
                         j+=sprintf(sname+j,"%d",x);
@@ -140,7 +163,9 @@ rc_t CC format_spot_name ( void *self,
                             y += 24*1024*(name_fmt [ i+1 ]-'0');
                             i+=2;
                         }
-#ifdef WINDOWS
+#ifdef FASTEZTQ
+                        j += put_decimal(sname + j, sizeof sname - j, (int32_t)y);
+#elif defined(WINDOWS)
                         j+=sprintf_s(sname+j, sizeof(sname) - j, "%d",y);
 #else
                         j+=sprintf(sname+j,"%d",y);
@@ -167,8 +192,14 @@ rc_t CC format_spot_name ( void *self,
                     }
                     break;
 		 case 'r': case 'R':
+#ifdef FASTEZTQ
+            num_writ = put_decimal(sname + j, sizeof sname - j, row_id);
+            if (num_writ == 0)
+                return RC(rcXF, rcFunction, rcDecoding, rcBuffer, rcInsufficient);
+#else
             rc = string_printf ( & sname [ j ], sizeof sname - j, & num_writ, "%ld", row_id );
             assert ( rc == 0 );
+#endif
             j += ( uint32_t ) num_writ;
 		    i+=2;
 		    break;
@@ -266,9 +297,15 @@ rc_t CC format_spot_name_no_coord ( void *self,
             if( name_fmt [ i ] == '$' ){
                 switch( name_fmt [ i+1 ]){
 		 case 'r': case 'R':
+#ifdef FASTEZTQ
+            num_writ = put_decimal(sname + j, sizeof sname - j, row_id);
+            if (num_writ == 0)
+                return RC(rcXF, rcFunction, rcDecoding, rcBuffer, rcInsufficient);
+#else
             rc = string_printf ( & sname [ j ], sizeof sname - j, & num_writ, "%ld", row_id );
             assert ( rc == 0 );
-		    j += ( uint32_t ) num_writ;
+#endif
+            j += ( uint32_t ) num_writ;
 		    i+=2;
 		    break;
                 default:
