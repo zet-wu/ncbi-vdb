@@ -295,7 +295,11 @@ rc_t KRIndexMakeRead ( KRIndex **idxp, const KDirectory *dir, const char *path )
     if ( rc == 0 )
     {
         const KMMap *mm;
+#ifdef FASTEZTQ
+        rc = KMMapMakeReadIndex ( & mm, f );
+#else
         rc = KMMapMakeRead ( & mm, f );
+#endif
         if ( rc == 0 )
         {
             rc = KIndexMake ( idxp, path );

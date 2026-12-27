@@ -34,6 +34,10 @@
 
 #include <stdlib.h>
 #include <string.h>
+#ifdef FASTEZTQ
+#include <pthread.h>
+#include <sys/stat.h>
+#endif
 
 
 #define USE_MALLOC_MMAP 1
@@ -638,6 +642,95 @@ LIB_EXPORT rc_t CC KMMapMakeRead ( const KMMap **mm, const KFile *f )
 {
     return KMMapMakeRgnRead ( mm, f, 0, 0 );
 }
+
+#ifdef FASTEZTQ
+/* Keep a strong reference to each immutable index in the local archive.
+ * Ordinary mappings may be repositioned and never enter this list. */
+typedef struct IndexRegion IndexRegion;
+struct IndexRegion
+{
+    dev_t device;
+    ino_t inode;
+    uint64_t offset, length;
+    const KMMap *mapping;
+    IndexRegion *next;
+};
+
+static IndexRegion *indexes;
+static pthread_mutex_t index_lock = PTHREAD_MUTEX_INITIALIZER;
+
+LIB_EXPORT rc_t CC KMMapMakeReadIndex ( const KMMap **mm, const KFile *f )
+{
+    struct stat st;
+    uint64_t offset, length;
+    KSysFile *native;
+    IndexRegion *entry;
+    rc_t rc;
+
+    if ( mm == NULL || f == NULL )
+        return KMMapMakeRead ( mm, f );
+    *mm = NULL;
+    native = KFileGetSysFile ( f, &offset );
+    if ( native == NULL || fstat ( native->fd, &st ) != 0 || !S_ISREG ( st.st_mode ) )
+        return KMMapMakeRead ( mm, f );
+    rc = KFileSize ( f, &length );
+    if ( rc != 0 )
+        return rc;
+
+    pthread_mutex_lock ( &index_lock );
+    for ( entry = indexes; entry != NULL; entry = entry->next )
+    {
+        if ( entry->device == st.st_dev && entry->inode == st.st_ino &&
+             entry->offset == offset && entry->length == length )
+            break;
+    }
+    if ( entry == NULL )
+    {
+        entry = malloc ( sizeof *entry );
+        if ( entry == NULL )
+            rc = RC ( rcFS, rcMemMap, rcConstructing, rcMemory, rcExhausted );
+        else
+        {
+            rc = KMMapMakeRead ( &entry->mapping, f );
+            if ( rc != 0 )
+                free ( entry );
+            else
+            {
+                entry->device = st.st_dev;
+                entry->inode = st.st_ino;
+                entry->offset = offset;
+                entry->length = length;
+                entry->next = indexes;
+                indexes = entry;
+            }
+        }
+    }
+    if ( rc == 0 )
+    {
+        rc = KMMapAddRef ( entry->mapping );
+        if ( rc == 0 )
+            *mm = entry->mapping;
+    }
+    pthread_mutex_unlock ( &index_lock );
+    return rc;
+}
+
+LIB_EXPORT void CC KMMapClearReadIndexes ( void )
+{
+    IndexRegion *entry;
+    pthread_mutex_lock ( &index_lock );
+    entry = indexes;
+    indexes = NULL;
+    pthread_mutex_unlock ( &index_lock );
+    while ( entry != NULL )
+    {
+        IndexRegion *next = entry->next;
+        KMMapRelease ( entry->mapping );
+        free ( entry );
+        entry = next;
+    }
+}
+#endif
 
 LIB_EXPORT rc_t CC KMMapMakeUpdate ( KMMap **mm, KFile *f )
 {

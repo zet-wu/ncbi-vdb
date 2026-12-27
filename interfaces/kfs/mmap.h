@@ -101,6 +101,13 @@ KFS_EXTERN rc_t CC KMMapAddrUpdate ( KMMap *self, void **addr );
 KFS_EXTERN rc_t CC KMMapMakeRead ( const KMMap **mm, struct KFile const *f );
 KFS_EXTERN rc_t CC KMMapMakeUpdate ( KMMap **mm, struct KFile *f );
 
+#ifdef FASTEZTQ
+/* For immutable KDB indexes only. Caller releases its reference as usual.
+ * Drop the cache's references after the last reader closes. */
+KFS_EXTERN rc_t CC KMMapMakeReadIndex ( const KMMap **mm, struct KFile const *f );
+KFS_EXTERN void CC KMMapClearReadIndexes ( void );
+#endif
+
 /* MakeMax
  *  maps as much of a file as possible
  *
